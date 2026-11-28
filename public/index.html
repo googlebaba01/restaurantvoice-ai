@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RestaurantVoice AI · Zaika Ghar</title>
+  <meta name="description" content="Voice-first restaurant operations: record stock, expenses and table orders by speaking Hindi, English or Hinglish.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23c2410c'/%3E%3Crect x='25' y='12' width='14' height='26' rx='7' fill='white'/%3E%3Cpath d='M18 32a14 14 0 0 0 28 0' stroke='white' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3Cpath d='M32 46v7' stroke='white' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <div class="brand-name">RestaurantVoice AI</div>
+        <div class="brand-sub" id="brand-sub">Zaika Ghar · Bengaluru</div>
+      </div>
+    </div>
+    <div class="context" id="context" aria-live="polite"></div>
+    <div class="top-actions">
+      <span class="clock" id="clock" title="Demo clock: the prototype runs in the evening shift so every judge sees the same state."></span>
+      <span class="ai-status" id="ai-status"></span>
+      <button class="btn ghost" id="switch-user" type="button">Switch user</button>
+      <button class="btn ghost" id="reset-demo" type="button" title="Reload the demo data">Reset demo</button>
+    </div>
+  </header>
+
+  <main class="layout" id="app" hidden>
+    <section class="voice-panel" aria-label="Voice">
+      <div class="voice-top">
+        <div class="seg" role="radiogroup" aria-label="Speech language">
+          <button type="button" class="seg-btn" data-lang="hi-IN" role="radio">हिंदी / Hinglish</button>
+          <button type="button" class="seg-btn" data-lang="en-IN" role="radio">English</button>
+        </div>
+        <label class="toggle"><input type="checkbox" id="kitchen-mode"> <span>Kitchen mode</span></label>
+        <label class="toggle"><input type="checkbox" id="quiet-mode"> <span>Quiet mode</span></label>
+      </div>
+
+      <div class="mic-zone">
+        <button class="mic" id="mic" type="button" aria-pressed="false" aria-describedby="mic-hint">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke-width="2" stroke-linecap="round"/></svg>
+          <span class="sr-only">Speak</span>
+        </button>
+        <div class="mic-side">
+          <div class="mic-hint" id="mic-hint">Hold to speak</div>
+          <div class="meter" aria-hidden="true"><div class="meter-fill" id="meter-fill"></div></div>
+          <div class="badges" id="signal-badges"></div>
+        </div>
+      </div>
+
+      <div class="transcript" id="transcript" aria-live="polite">
+        <span class="muted">Your words appear here, in Roman script.</span>
+      </div>
+
+      <div class="card-slot" id="card-slot" aria-live="polite"></div>
+
+      <form class="typebox" id="typebox" autocomplete="off">
+        <input id="type-input" type="text" placeholder="Or type it: teen kilo paneer use hua" aria-label="Type a command">
+        <button class="btn" type="submit">Send</button>
+      </form>
+
+      <div class="try">
+        <div class="try-title">Try saying</div>
+        <div class="chips" id="samples"></div>
+        <div class="try-title">Simulate real conditions</div>
+        <div class="chips" id="simulations"></div>
+      </div>
+
+      <div class="recent">
+        <div class="try-title">My recent entries</div>
+        <ol id="recent" class="recent-list"></ol>
+      </div>
+    </section>
+
+    <section class="board" aria-label="Dashboard">
+      <nav class="tabs" id="tabs" role="tablist"></nav>
+      <div class="views" id="views"></div>
+    </section>
+  </main>
+
+  <div class="login" id="login" role="dialog" aria-modal="true" aria-labelledby="login-title">
+    <div class="login-card">
+      <h1 id="login-title">Who is speaking?</h1>
+      <p class="muted">Everyone signs in with their own PIN. Voice is never used to identify a person.</p>
+      <div class="staff" id="staff"></div>
+      <form class="pin" id="pin-form" hidden>
+        <div class="pin-who" id="pin-who"></div>
+        <input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="4-digit PIN" aria-label="PIN" autocomplete="off">
+        <button class="btn primary" type="submit">Sign in</button>
+        <div class="pin-help" id="pin-help"></div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
