@@ -234,6 +234,7 @@ export function readNumber(tokens, i, { _noAlternates = false } = {}) {
   let lastKind = null;
   let lastKey = null;
   let consumed = 0;
+  let invalid = false;
   const confusableAt = [];
 
   for (; j < tokens.length; j++) {
@@ -242,6 +243,13 @@ export function readNumber(tokens, i, { _noAlternates = false } = {}) {
     const atom = atomValue(t);
     // "do hazaar aur paanch sau", "two thousand and five hundred": a connector inside one number.
     if (CONNECTORS.has(k) && lastKind === 'mult' && j + 1 < tokens.length && atomValue(tokens[j + 1]) !== null) continue;
+    // A decimal after a multiplier is ambiguous: consume it and mark the phrase unusable.
+    if (POINT.has(k) && lastKind === 'mult') {
+      invalid = true;
+      while (isDigitWord(tokens[j + 1])) j++;
+      consumed++;
+      continue;
+    }
     // Spoken decimals: "two point five", "do point paanch".
     if (POINT.has(k) && lastKind === 'atom' && Number.isInteger(current) && isDigitWord(tokens[j + 1])) {
       let scale = 0.1;
@@ -296,7 +304,7 @@ export function readNumber(tokens, i, { _noAlternates = false } = {}) {
 
   if (consumed === 0) return null;
   const value = round(total + (current ?? 0));
-  const result = { value, start: i, end: j, alternates: [], confusable: confusableAt.length > 0 };
+  const result = { value, start: i, end: j, alternates: [], confusable: confusableAt.length > 0, invalid };
 
   if (!_noAlternates) {
     for (const at of confusableAt) {
@@ -315,7 +323,7 @@ export function findNumbers(tokens) {
   for (let i = 0; i < tokens.length; i++) {
     const n = readNumber(tokens, i);
     if (n) {
-      found.push(n);
+      if (!n.invalid) found.push(n); // an unusable phrase is skipped whole, never read in pieces
       i = n.end - 1;
     }
   }

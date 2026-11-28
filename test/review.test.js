@@ -37,8 +37,9 @@ test('#2 disagreeing recogniser alternatives always ask, even at high confidence
 test('#3 table numbers and order quantities are number-checked too', async () => {
   const s = createState();
   const low = await say(s, 'aman', 'Table 6 pe teen cold drink add karo', { confidence: 0.65 });
-  assert.equal(low.requiresTap, true);
-  assert.ok(low.chips.find((c) => c.field === 'line').confidence < 0.75);
+  assert.equal(low.status, 'needs_choice');
+  assert.equal(low.choices.field, 'line_qty');
+  assert.deepEqual(low.choices.options.map((o) => o.value), [3, 30]);
   const alt = await say(s, 'aman', 'Table 6 pe do cold drink add karo', {
     alternatives: [{ transcript: 'Table 6 pe do cold drink add karo', confidence: 0.95 }, { transcript: 'Table 9 pe do cold drink add karo', confidence: 0 }],
   });
@@ -144,4 +145,106 @@ test('#16 malformed fields return 400, not a crash', async () => {
   await assert.rejects(A.interpret(s, userById('kiran'), { transcript: { toString: null } }), (e) => e.status === 400);
   await assert.rejects(A.interpret(s, userById('kiran'), { transcript: 'haan', confidence: {} }), (e) => e.status === 400);
   await assert.rejects(A.interpret(s, userById('kiran'), { transcript: 'haan', alternatives: [{ transcript: 5 }] }), (e) => e.status === 400);
+});
+
+// ---- Round 2 (Codex re-check) findings
+
+test('R1 a whispered spoken answer to a number choice still needs a tap', async () => {
+  const s = createState();
+  const alts = [{ transcript: '2 kilo tamatar use hua', confidence: 0.95 }, { transcript: '4 kilo tamatar use hua', confidence: 0 }];
+  const cmd = await say(s, 'kiran', '2 kilo tamatar use hua', { alternatives: alts });
+  assert.equal(cmd.status, 'needs_choice');
+  const chosen = await say(s, 'kiran', 'nahi 2 tha', { pendingId: cmd.id, confidence: 0.61, signal: { whisper: true } });
+  assert.equal(chosen.status, 'awaiting_confirmation');
+  assert.equal(chosen.requiresTap, true);
+  assert.equal((await say(s, 'kiran', 'haan', { pendingId: cmd.id })).status, 'awaiting_confirmation');
+});
+
+test('R2 correcting the item keeps an unresolved quantity dispute', async () => {
+  const s = createState();
+  const alts = [{ transcript: '2 kilo tamatar use hua', confidence: 0.95 }, { transcript: '4 kilo tamatar use hua', confidence: 0 }];
+  const cmd = await say(s, 'kiran', '2 kilo tamatar use hua', { alternatives: alts });
+  const after = await say(s, 'kiran', 'nahi paneer', { pendingId: cmd.id });
+  assert.equal(after.fields.itemId, 'paneer');
+  assert.equal(after.status, 'needs_choice');
+});
+
+test('R3 repeated dishes merge, so undo cannot resurrect them', async () => {
+  const s = createState();
+  const add = await say(s, 'aman', 'Table 4 pe 2 cold drink aur 3 cold drink add karo');
+  assert.deepEqual(add.fields.lines.map((l) => [l.menuId, l.qty]), [['cold_drink', 5]]);
+  tap(s, 'aman', add.id);
+  const rm = await say(s, 'aman', 'Table 4 se 2 cold drink hatao');
+  tap(s, 'aman', rm.id);
+  const qty = () => s.openOrders.indiranagar[4]?.lines.find((l) => l.menuId === 'cold_drink')?.qty ?? 0;
+  assert.equal(qty(), 3);
+  assert.equal(A.undoCommand(s, userById('aman'), add.id).status, 'saved', 'refused: 2 of the 5 are gone');
+  A.undoCommand(s, userById('aman'), rm.id);
+  assert.equal(qty(), 5);
+  const tooMany = await say(s, 'aman', 'Table 4 se 2 cold drink aur 4 cold drink hatao');
+  assert.equal(tooMany.status, 'rejected');
+});
+
+test('R4 a decimal after a multiplier is never read as a fragment', async () => {
+  const s = createState();
+  const cmd = await say(s, 'imran', 'three thousand point five rupees cash for repair');
+  assert.equal(cmd.fields.amount, null);
+  assert.equal(cmd.status, 'needs_field');
+});
+
+test('R5 a disputed order quantity blocks saving until chosen', async () => {
+  const s = createState();
+  const cmd = await say(s, 'aman', 'Table 6 pe 2 cold drink add karo', {
+    alternatives: [{ transcript: 'Table 6 pe 2 cold drink add karo', confidence: 0.95 }, { transcript: 'Table 6 pe 20 cold drink add karo', confidence: 0 }],
+  });
+  assert.equal(cmd.status, 'needs_choice');
+  assert.equal(tap(s, 'aman', cmd.id).status, 'needs_choice');
+  const chosen = A.chooseOption(s, userById('aman'), cmd.id, { field: 'line_qty', value: 2, menuId: 'cold_drink' });
+  assert.equal(chosen.status, 'awaiting_confirmation');
+});
+
+test('R6 a spoken table number checks its own alternatives', async () => {
+  const s = createState();
+  const cmd = await say(s, 'aman', 'Table pe cold drink add karo');
+  assert.equal(cmd.status, 'needs_field');
+  const filled = await say(s, 'aman', '6', { pendingId: cmd.id, alternatives: [{ transcript: '6', confidence: 0.95 }, { transcript: '9', confidence: 0 }] });
+  assert.equal(filled.status, 'needs_choice');
+  assert.equal(filled.choices.field, 'table');
+});
+
+test('R7 a disputed receipt cost is a choice, and the cost is read back', async () => {
+  const s = createState();
+  const cmd = await say(s, 'manjunath', '2 kilo tamatar 500 rupaye mein aaya', {
+    alternatives: [{ transcript: '2 kilo tamatar 500 rupaye mein aaya', confidence: 0.95 }, { transcript: '2 kilo tamatar 5000 rupaye mein aaya', confidence: 0 }],
+  });
+  assert.equal(cmd.status, 'needs_choice');
+  assert.equal(cmd.choices.field, 'cost');
+  const chosen = A.chooseOption(s, userById('manjunath'), cmd.id, { field: 'cost', value: 500 });
+  assert.match(chosen.reply.text, /₹500 mein/);
+});
+
+test('R8 Devanagari serving words keep the quantity', () => {
+  const s = createState();
+  let r = parse('टेबल छह पर दो प्लेट दाल मखनी जोड़ो', s.matchers);
+  assert.deepEqual(r.fields.lines.map((l) => [l.menuId, l.qty]), [['dal_makhani', 2]]);
+  r = parse('टेबल छह पर दो गिलास छाछ जोड़ो', s.matchers);
+  assert.deepEqual(r.fields.lines.map((l) => [l.menuId, l.qty]), [['chaas', 2]]);
+});
+
+test('R9 a table choice can be answered by voice', async () => {
+  const s = createState();
+  const cmd = await say(s, 'aman', 'Table 6 pe do cold drink add karo', {
+    alternatives: [{ transcript: 'Table 6 pe do cold drink add karo', confidence: 0.95 }, { transcript: 'Table 9 pe do cold drink add karo', confidence: 0 }],
+  });
+  const chosen = await say(s, 'aman', '9', { pendingId: cmd.id });
+  assert.equal(chosen.fields.tableNo, 9);
+  assert.equal(chosen.status, 'awaiting_confirmation');
+});
+
+test('R10 non-numeric values on choose / edit / cash count return 400', async () => {
+  const s = createState();
+  const cmd = await say(s, 'manjunath', 'tees kilo pyaaz aaya', { confidence: 0.6 });
+  assert.throws(() => A.chooseOption(s, userById('manjunath'), cmd.id, { field: 'number', value: { toString: null } }), (e) => e.status === 400);
+  assert.throws(() => A.editField(s, userById('manjunath'), cmd.id, { field: 'quantity', value: { toString: null } }), (e) => e.status === 400);
+  assert.throws(() => A.recordCashCount(s, userById('priya'), { toString: null }), (e) => e.status === 400);
 });

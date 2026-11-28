@@ -58,6 +58,8 @@ function outletFor(user, requested) {
 
 const MAX_QTY = 100000;
 const MAX_AMOUNT = 10000000;
+// User-supplied values: only numbers and numeric strings become numbers; anything else is NaN (→ 400).
+const toNum = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN);
 const isFiniteIn = (v, max) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= max;
 
 function validateInput(input) {
@@ -81,11 +83,12 @@ function validateInput(input) {
 }
 
 // The new utterance's safety signals carry into the card it answers.
-function absorbUtterance(pending, cmd) {
+function absorbUtterance(pending, cmd, { numberAnswer = false } = {}) {
   pending.asrConfidence = Math.min(pending.asrConfidence, cmd.asrConfidence);
   pending.signal = { whisper: pending.signal.whisper || cmd.signal.whisper, noisy: pending.signal.noisy || cmd.signal.noisy };
-  pending.alternatives = cmd.alternatives;
   pending.typed = pending.typed && cmd.typed;
+  // Only a reply that carries a new number replaces the evidence used to check that number.
+  if (numberAnswer) pending.alternatives = cmd.alternatives;
 }
 
 const numberInfoOf = (n) => (n ? { value: n.value, alternates: n.alternates, confusable: n.confusable } : null);
@@ -198,27 +201,30 @@ function handlePendingReply(state, user, pending, cmd, parsed) {
   const numbers = parsed.numbers.map((n) => n.value);
   if (pending.status === 'needs_choice' && pending.choices) {
     const { field, options } = pending.choices;
-    if (field === 'number') {
+    if (['number', 'table', 'line_qty', 'cost'].includes(field)) {
       const hit = options.find((o) => numbers.includes(o.value));
       if (hit) {
         note('voice-choice');
-        return chooseOption(state, user, pending.id, { field, value: hit.value });
+        absorbUtterance(pending, cmd);
+        return chooseOption(state, user, pending.id, { field, value: hit.value, menuId: pending.choices.menuId });
       }
     } else if (field === 'itemId') {
       const item = parsed.fields.itemId ?? state.matchers.inventory.find(parsed.tokens)[0]?.id ?? null;
       if (item) {
         note('voice-choice');
+        absorbUtterance(pending, cmd);
         return chooseOption(state, user, pending.id, { field, value: item });
       }
     } else if (field === 'intent' && STOCK.has(parsed.intent)) {
       note('voice-choice');
+      absorbUtterance(pending, cmd);
       return chooseOption(state, user, pending.id, { field, value: parsed.intent });
     }
   }
 
   if (parsed.intent === 'correction') {
     note('voice-correction');
-    absorbUtterance(pending, cmd);
+    absorbUtterance(pending, cmd, { numberAnswer: parsed.fields.number != null });
     applyCorrection(pending, parsed.fields, parsed.numbers[0], cmd.typed);
     evaluate(state, user, pending);
     return pending;
@@ -250,7 +256,7 @@ function handlePendingReply(state, user, pending, cmd, parsed) {
     }
     if (filled) {
       note('voice-fill');
-      absorbUtterance(pending, cmd);
+      absorbUtterance(pending, cmd, { numberAnswer: parsed.numbers.length > 0 });
       pending.resolved.number = cmd.typed;
       pending.resolved.table = cmd.typed;
       evaluate(state, user, pending);
@@ -273,9 +279,9 @@ function applyCorrection(cmd, fields, number, typed) {
       f.lines[0].numberInfo = numberInfoOf(number);
     }
     f.numberInfo = numberInfoOf(number);
+    // A spoken correction is checked like any spoken number; only typed input is taken as exact.
+    cmd.resolved.number = !!typed;
   }
-  // A spoken correction is checked like any spoken number; only typed input is taken as exact.
-  cmd.resolved.number = !!typed;
 }
 
 // ---------------------------------------------------------------- evaluate
@@ -449,12 +455,18 @@ function evalStock(state, user, cmd) {
   if (f.supplier) cmd.chips.push({ field: 'supplier', label: f.supplier, confidence: 0.9 });
   if (f.cost && !isFiniteIn(f.cost, MAX_AMOUNT)) f.cost = null;
   if (f.cost) {
+    const costCheck = numberCheck(state, cmd, f.cost, { info: f.costInfo, resolved: cmd.resolved.cost, extract: (p) => p.fields?.cost });
+    if (costCheck.options.length > 1) {
+      cmd.chips = [];
+      cmd.choices = { field: 'cost', options: costCheck.options.map((v) => ({ value: v, label: inr(v) })) };
+      return setStatus(cmd, 'needs_choice', say(lang, 'amount_choice', { a: costCheck.options[0], b: costCheck.options[1] }));
+    }
     cmd.chips.push({ field: 'cost', label: inr(f.cost), confidence: 0.9 });
     cmd.requiresTap = true; // money always needs a tap
   }
   if (Math.min(...cmd.chips.map((c) => c.confidence)) < LIMITS.field) cmd.requiresTap = true;
 
-  return finishReadback(cmd, say(lang, `readback_${cmd.intent}`, { q: num(f.baseQty), u, item: itemL, shift: labels.shiftL(cmd.shift), supplier: f.supplier }));
+  return finishReadback(cmd, say(lang, `readback_${cmd.intent}`, { q: num(f.baseQty), u, item: itemL, shift: labels.shiftL(cmd.shift), supplier: f.supplier, cost: f.cost }));
 }
 
 function approverFor(outletId) {
@@ -517,11 +529,23 @@ function evalOrder(state, user, cmd) {
     cmd.missing = ['tableNo'];
     return setStatus(cmd, 'needs_field', say(lang, 'missing_table'));
   }
+  if (f.lines?.length) {
+    const merged = new Map();
+    for (const l of f.lines) {
+      const m = merged.get(l.menuId);
+      if (m) {
+        m.qty += l.qty;
+        m.numberInfo = null; // a summed quantity is not one spoken number
+        m.resolved = m.resolved && l.resolved;
+      } else merged.set(l.menuId, { ...l });
+    }
+    f.lines = [...merged.values()];
+  }
   if (!f.lines?.length || f.lines.some((l) => !Number.isInteger(l.qty) || l.qty < 1 || l.qty > 50)) {
     cmd.missing = ['lines'];
     return setStatus(cmd, 'needs_field', say(lang, 'missing_lines'));
   }
-  const tableCheck = numberCheck(state, cmd, f.tableNo, { info: f.tableInfo, extract: (p) => p.fields?.tableNo, resolved: cmd.resolved.table });
+  const tableCheck = numberCheck(state, cmd, f.tableNo, { info: f.tableInfo, extract: (p) => p.fields?.tableNo ?? p.numbers[0]?.value, resolved: cmd.resolved.table });
   const tables = tableCheck.options.filter((v) => Number.isInteger(v) && v >= 1 && v <= 12);
   if (tables.length > 1) {
     cmd.choices = { field: 'table', options: tables.map((v) => ({ value: v, label: `Table ${v}` })) };
@@ -532,10 +556,17 @@ function evalOrder(state, user, cmd) {
     const ok = f.lines.every((l) => (table?.lines.find((x) => x.menuId === l.menuId)?.qty ?? 0) >= l.qty);
     if (!ok) return setStatus(cmd, 'rejected', say(lang, 'not_on_table', { table: f.tableNo }));
   }
-  const lineConfidence = (l) => {
-    const c = numberCheck(state, cmd, l.qty, { info: l.numberInfo, extract: (p) => p.fields?.lines?.find((x) => x.menuId === l.menuId)?.qty ?? 1 });
-    return Math.min(c.options.length > 1 ? Math.min(c.confidence, 0.7) : c.confidence, l.score ?? 1);
-  };
+  const lineChecks = new Map(
+    f.lines.map((l) => [l.menuId, numberCheck(state, cmd, l.qty, { info: l.numberInfo, resolved: !!l.resolved, extract: (p) => p.fields?.lines?.find((x) => x.menuId === l.menuId)?.qty ?? 1 })]),
+  );
+  const disputed = f.lines.find((l) => lineChecks.get(l.menuId).options.filter((v) => Number.isInteger(v) && v >= 1 && v <= 50).length > 1);
+  if (disputed) {
+    const opts = lineChecks.get(disputed.menuId).options.filter((v) => Number.isInteger(v) && v >= 1 && v <= 50);
+    const dish = menuById(disputed.menuId);
+    cmd.choices = { field: 'line_qty', menuId: disputed.menuId, options: opts.map((v) => ({ value: v, label: `${v} × ${dish.name}` })) };
+    return setStatus(cmd, 'needs_choice', say(lang, 'qty_choice', { a: opts[0], b: opts[1], dish: { en: dish.name, hi: dish.name.toLowerCase(), deva: dish.deva } }));
+  }
+  const lineConfidence = (l) => Math.min(lineChecks.get(l.menuId).confidence, l.score ?? 1);
   cmd.chips = [
     { field: 'tableNo', label: `Table ${f.tableNo}`, confidence: tableCheck.confidence },
     ...f.lines.map((l) => ({ field: 'line', label: `${cmd.intent === 'order_remove' ? '−' : '+'}${l.qty} ${menuById(l.menuId).name}`, confidence: lineConfidence(l) })),
@@ -716,13 +747,13 @@ export function cancelCommand(state, user, id) {
   return cmd;
 }
 
-export function chooseOption(state, user, id, { field, value } = {}) {
+export function chooseOption(state, user, id, { field, value, menuId } = {}) {
   const cmd = getOwnCommand(state, user, id);
   const lang = replyLang(cmd);
   if (!OPEN.has(cmd.status)) return cmd;
   let learned = null;
   if (field === 'number') {
-    const v = Number(value);
+    const v = toNum(value);
     if (!isFiniteIn(v, cmd.intent === 'expense' ? MAX_AMOUNT : MAX_QTY)) throw new ActionError(400, 'invalid number');
     if (cmd.intent === 'expense') cmd.fields.amount = v;
     else cmd.fields.quantity = v;
@@ -741,8 +772,19 @@ export function chooseOption(state, user, id, { field, value } = {}) {
   } else if (field === 'intent') {
     if (!STOCK.has(value)) throw new ActionError(400, 'invalid intent');
     cmd.intent = value;
+  } else if (field === 'line_qty') {
+    const v = toNum(value);
+    const line = cmd.fields.lines?.find((l) => l.menuId === menuId);
+    if (!line || !Number.isInteger(v) || v < 1 || v > 50) throw new ActionError(400, 'invalid quantity');
+    line.qty = v;
+    line.resolved = true;
+  } else if (field === 'cost') {
+    const v = toNum(value);
+    if (!isFiniteIn(v, MAX_AMOUNT)) throw new ActionError(400, 'invalid number');
+    cmd.fields.cost = v;
+    cmd.resolved.cost = true;
   } else if (field === 'table') {
-    const v = Number(value);
+    const v = toNum(value);
     if (!Number.isInteger(v) || v < 1 || v > 12) throw new ActionError(400, 'invalid table');
     cmd.fields.tableNo = v;
     cmd.resolved.table = true;
@@ -762,7 +804,7 @@ export function editField(state, user, id, { field, value } = {}) {
   if (!OPEN.has(cmd.status)) return cmd;
   const f = cmd.fields;
   if (field === 'quantity' || field === 'amount') {
-    const v = Number(value);
+    const v = toNum(value);
     if (!isFiniteIn(v, field === 'amount' ? MAX_AMOUNT : MAX_QTY)) throw new ActionError(400, 'invalid number');
     if (field === 'amount') f.amount = v;
     else f.quantity = v;
@@ -773,7 +815,7 @@ export function editField(state, user, id, { field, value } = {}) {
   } else if (field === 'itemId') {
     return chooseOption(state, user, id, { field, value });
   } else if (field === 'tableNo') {
-    const v = Number(value);
+    const v = toNum(value);
     if (!Number.isInteger(v) || v < 1 || v > 12) throw new ActionError(400, 'invalid table');
     f.tableNo = v;
     cmd.resolved.table = true;
@@ -856,8 +898,8 @@ export function decideApproval(state, user, approvalId, decision) {
 
 export function recordCashCount(state, user, amount) {
   if (!['owner', 'manager'].includes(user.role)) throw new ActionError(403, 'only managers count cash');
-  const v = Number(amount);
-  if (!(v >= 0) || v > 1e8) throw new ActionError(400, 'invalid amount');
+  const v = toNum(amount);
+  if (!Number.isFinite(v) || v < 0 || v > 1e8) throw new ActionError(400, 'invalid amount');
   const outletId = user.outlet ?? 'indiranagar';
   const now = T.now();
   const c = M.cashSummary(state, outletId, now);

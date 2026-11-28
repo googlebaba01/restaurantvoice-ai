@@ -447,8 +447,9 @@ function wireCard() {
       else if (act === 'undo') showCard(await api(`/api/commands/${cmd.id}/undo`, { body: {} }), cmd.signal);
       else if (choose) {
         const field = choose.dataset.field;
-        const value = field === 'number' ? Number(choose.dataset.choose) : choose.dataset.choose;
-        showCard(await api(`/api/commands/${cmd.id}/choose`, { body: { field, value } }), cmd.signal);
+        const numeric = ['number', 'table', 'line_qty', 'cost'].includes(field);
+        const value = numeric ? Number(choose.dataset.choose) : choose.dataset.choose;
+        showCard(await api(`/api/commands/${cmd.id}/choose`, { body: { field, value, menuId: cmd.choices?.menuId } }), cmd.signal);
       } else if (edit && !edit.querySelector('input,select')) startEdit(edit, cmd);
     } catch (err) {
       toast(err.message, 'alert');

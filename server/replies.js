@@ -39,9 +39,9 @@ const T = {
     deva: `${p.q} ${p.u.deva} ${p.item.deva} वेस्टेज में। सेव करूँ?`,
   }),
   readback_stock_receipt: (p) => ({
-    en: `Received ${p.q} ${p.u.en} ${p.item.en}${p.supplier ? ` from ${p.supplier}` : ''}. Confirm?`,
-    hi: `${p.q} ${p.u.hi} ${p.item.hi} receive${p.supplier ? `, ${p.supplier} se` : ''}. Save karoon?`,
-    deva: `${p.q} ${p.u.deva} ${p.item.deva} आया${p.supplier ? `, ${p.supplier} से` : ''}। सेव करूँ?`,
+    en: `Received ${p.q} ${p.u.en} ${p.item.en}${p.cost ? ` for ${inr(p.cost)}` : ''}${p.supplier ? ` from ${p.supplier}` : ''}. Confirm?`,
+    hi: `${p.q} ${p.u.hi} ${p.item.hi} receive${p.cost ? `, ${inr(p.cost)} mein` : ''}${p.supplier ? `, ${p.supplier} se` : ''}. Save karoon?`,
+    deva: `${p.q} ${p.u.deva} ${p.item.deva} आया${p.cost ? `, ${inrDeva(p.cost)} में` : ''}${p.supplier ? `, ${p.supplier} से` : ''}। सेव करूँ?`,
   }),
   readback_expense: (p) => ({
     en: `${p.amount} ${p.cat.en}, paid by ${p.method.en}. Confirm?`,
@@ -98,6 +98,7 @@ const T = {
     hi: `${p.a} ${p.u.hi} ya ${p.b} ${p.u.hi} ${p.item.hi}?`,
     deva: `${p.a} ${p.u.deva} या ${p.b} ${p.u.deva} ${p.item.deva}?`,
   }),
+  qty_choice: (p) => ({ en: `${p.a} or ${p.b} ${p.dish.en}?`, hi: `${p.a} ya ${p.b} ${p.dish.hi}?`, deva: `${p.a} या ${p.b} ${p.dish.deva}?` }),
   table_choice: (p) => ({ en: `Table ${p.a} or table ${p.b}?`, hi: `Table ${p.a} ya table ${p.b}?`, deva: `टेबल ${p.a} या टेबल ${p.b}?` }),
   amount_choice: (p) => ({ en: `${inr(p.a)} or ${inr(p.b)}?`, hi: `${inr(p.a)} ya ${inr(p.b)}?`, deva: `${inrDeva(p.a)} या ${inrDeva(p.b)}?` }),
   unusual: (p) => ({

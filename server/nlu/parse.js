@@ -19,7 +19,7 @@ const HI_WORDS = new Set(
     .map(itemKey),
 );
 
-const SERVING = new Set(['plate', 'plates', 'pleet', 'glass', 'glasses', 'bowl', 'katori', 'piece', 'pieces', 'serving', 'full', 'half'].map(itemKey));
+const SERVING = new Set(['plate', 'plates', 'pleet', 'plet', 'glass', 'glasses', 'gilaas', 'gilas', 'glaas', 'bowl', 'katori', 'cup', 'kap', 'piece', 'pieces', 'pees', 'serving', 'full', 'half'].map(itemKey));
 
 export function normalizeTranscript(text) {
   let s = transliterate(String(text ?? ''));
@@ -213,7 +213,10 @@ export function parse(text, ctx) {
       fields.numberInfo = { value: qtyNum.value, alternates: qtyNum.alternates, confusable: qtyNum.confusable };
     }
     const costNum = numbers.find((n) => currencyIdx.includes(n.end) || currencyIdx.includes(n.start - 1));
-    if (costNum && costNum !== qtyNum) fields.cost = costNum.value;
+    if (costNum && costNum !== qtyNum) {
+      fields.cost = costNum.value;
+      fields.costInfo = { value: costNum.value, alternates: costNum.alternates, confusable: costNum.confusable };
+    }
     if (receiptWord) {
       const se = tokens.findIndex((t) => t === 'se');
       if (se > 0) {
