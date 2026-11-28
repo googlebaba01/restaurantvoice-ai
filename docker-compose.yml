@@ -1,0 +1,14 @@
+# Start everything with:  docker compose up --build
+# Then open http://localhost:3000  (no API keys needed)
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      DEMO_CLOCK: ${DEMO_CLOCK:-on}
+      # Optional: enables the Claude fallback for unusual sentences. Leave empty to run rule-based only.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+    restart: unless-stopped
