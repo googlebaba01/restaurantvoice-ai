@@ -185,6 +185,13 @@ const CONFUSABLE = new Map(
 );
 
 const DIGITS_RE = /^\d+(\.\d+)?$/;
+const CONNECTORS = new Set(['and', 'aur'].map(numKey));
+const POINT = new Set(['point', 'dot', 'dashamlav'].map(numKey));
+const isDigitWord = (t) => {
+  if (t === undefined) return false;
+  const v = /^\d$/.test(t) ? Number(t) : SMALL.get(numKey(t));
+  return Number.isInteger(v) && v >= 0 && v <= 9;
+};
 
 export function atomValue(token) {
   if (DIGITS_RE.test(token)) return Number(token);
@@ -233,6 +240,21 @@ export function readNumber(tokens, i, { _noAlternates = false } = {}) {
     const t = tokens[j];
     const k = numKey(t);
     const atom = atomValue(t);
+    // "do hazaar aur paanch sau", "two thousand and five hundred": a connector inside one number.
+    if (CONNECTORS.has(k) && lastKind === 'mult' && j + 1 < tokens.length && atomValue(tokens[j + 1]) !== null) continue;
+    // Spoken decimals: "two point five", "do point paanch".
+    if (POINT.has(k) && lastKind === 'atom' && Number.isInteger(current) && isDigitWord(tokens[j + 1])) {
+      let scale = 0.1;
+      let frac = 0;
+      while (isDigitWord(tokens[j + 1])) {
+        frac += atomValue(tokens[j + 1]) * scale;
+        scale /= 10;
+        j++;
+      }
+      current = round(current + frac);
+      consumed++;
+      continue;
+    }
     if (atom !== null) {
       const afterModifier = consumed === 0 && mod !== 0; // "paune do" = 1.75, never the verb
       if ((!afterModifier && isVerbDo(tokens, j)) || isWithSaath(tokens, j)) break;

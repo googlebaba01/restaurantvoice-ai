@@ -59,6 +59,8 @@ const S = {
   kitchen: localStorage.getItem('rv-kitchen') === '1',
   quiet: localStorage.getItem('rv-quiet') === '1',
   card: null,
+  open: null,
+  notice: null,
   dash: null,
   tab: null,
   outlet: 'indiranagar',
@@ -143,6 +145,8 @@ function enterApp() {
   $('#login').hidden = true;
   $('#app').hidden = false;
   S.card = null;
+  S.open = null;
+  S.notice = null;
   S.tab = null;
   S.outlet = S.user.outlet ?? 'indiranagar';
   renderCard();
@@ -297,7 +301,7 @@ async function simulate(sim) {
 const OPEN = new Set(['awaiting_confirmation', 'needs_choice', 'needs_field']);
 
 async function send({ transcript, confidence = 0.92, alternatives = [], signal = {}, typed = false }) {
-  const pendingId = S.card && OPEN.has(S.card.status) ? S.card.id : null;
+  const pendingId = S.open && OPEN.has(S.open.status) ? S.open.id : null;
   $('#mic').classList.add('thinking');
   try {
     const cmd = await api('/api/voice', { body: { commandId: uid(), transcript, confidence, alternatives, signal, typed, pendingId, outletId: S.outlet } });
@@ -329,7 +333,20 @@ function showTranscript(transcript, cmd, signal, typed) {
 }
 
 function showCard(cmd, signal = cmd.signal) {
-  S.card = cmd;
+  const transient = ['unheard', 'not_understood'].includes(cmd.status);
+  if (OPEN.has(cmd.status)) {
+    S.open = cmd;
+    S.card = cmd;
+    S.notice = null;
+  } else if (transient && S.open && cmd.id !== S.open.id) {
+    // Couldn't hear the answer: keep the waiting card and show the problem on it.
+    S.card = S.open;
+    S.notice = cmd.reply?.text ?? null;
+  } else {
+    S.open = null;
+    S.card = cmd;
+    S.notice = null;
+  }
   renderCard();
   const quiet = S.quiet || signal?.whisper || cmd.signal?.whisper;
   if (cmd.reply) {
@@ -393,6 +410,7 @@ function renderCard() {
   }
   slot.innerHTML = `<article class="card ${tone}">
     <div class="card-head"><div class="card-title">${esc(INTENT[cmd.intent] ?? 'Voice entry')}</div><span class="pill ${cmd.status}">${esc(STATUS[cmd.status] ?? cmd.status)}</span></div>
+    ${S.notice ? `<div class="tap-note" role="alert">⚠ ${esc(S.notice)} This entry is still waiting.</div>` : ''}
     ${cmd.reply ? `<div class="reply"><span class="speaker">${quiet ? 'Shown silently (quiet)' : 'RestaurantVoice says'}</span>${esc(cmd.reply.text)}</div>` : ''}
     ${chips ? `<div class="chiprow">${chips}</div>` : ''}
     ${choices}${actions}

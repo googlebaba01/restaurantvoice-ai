@@ -55,7 +55,7 @@ export const SHORT_UNITS = new Map([['l', 'l'], ['g', 'g'], ['k', 'kg']]);
 export const METRICS = [
   { metric: 'margin', phrases: ['margin', 'marjin', 'profit', 'munafa', 'fayda', 'faida', 'bachat'] },
   { metric: 'expenses', phrases: ['kharcha', 'kharche', 'expense', 'expenses', 'kharch'] },
-  { metric: 'cash', phrases: ['cash', 'nakad', 'galla', 'galle', 'drawer'] },
+  { metric: 'cash', phrases: ['cash', 'kaish', 'kesh', 'nakad', 'nagad', 'galla', 'galle', 'drawer'] },
   { metric: 'stock', phrases: ['stock', 'stok', 'maal', 'bacha', 'bachaa', 'bache', 'inventory', 'kam'] },
   { metric: 'sales', phrases: ['sale', 'sales', 'sel', 'bikri', 'bikree', 'revenue', 'kamai', 'dhandha', 'business', 'orders', 'order'] },
 ];

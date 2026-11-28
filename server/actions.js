@@ -56,9 +56,62 @@ function outletFor(user, requested) {
 
 // ---------------------------------------------------------------- interpret
 
+const MAX_QTY = 100000;
+const MAX_AMOUNT = 10000000;
+const isFiniteIn = (v, max) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= max;
+
+function validateInput(input) {
+  const bad = (msg) => {
+    throw new ActionError(400, msg);
+  };
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) bad('body must be an object');
+  if (input.transcript !== undefined && typeof input.transcript !== 'string') bad('transcript must be a string');
+  if (input.confidence !== undefined && typeof input.confidence !== 'number') bad('confidence must be a number');
+  if (input.pendingId !== undefined && input.pendingId !== null && typeof input.pendingId !== 'string') bad('pendingId must be a string');
+  if (input.outletId !== undefined && typeof input.outletId !== 'string') bad('outletId must be a string');
+  if (input.typed !== undefined && typeof input.typed !== 'boolean') bad('typed must be a boolean');
+  if (input.signal !== undefined && (input.signal === null || typeof input.signal !== 'object')) bad('signal must be an object');
+  if (input.alternatives !== undefined) {
+    if (!Array.isArray(input.alternatives)) bad('alternatives must be an array');
+    for (const a of input.alternatives) {
+      if (!a || typeof a !== 'object' || typeof a.transcript !== 'string') bad('alternative.transcript must be a string');
+      if (a.confidence !== undefined && typeof a.confidence !== 'number') bad('alternative.confidence must be a number');
+    }
+  }
+}
+
+// The new utterance's safety signals carry into the card it answers.
+function absorbUtterance(pending, cmd) {
+  pending.asrConfidence = Math.min(pending.asrConfidence, cmd.asrConfidence);
+  pending.signal = { whisper: pending.signal.whisper || cmd.signal.whisper, noisy: pending.signal.noisy || cmd.signal.noisy };
+  pending.alternatives = cmd.alternatives;
+  pending.typed = pending.typed && cmd.typed;
+}
+
+const numberInfoOf = (n) => (n ? { value: n.value, alternates: n.alternates, confusable: n.confusable } : null);
+
+// The LLM may propose an intent and catalogue ids, but numbers must come from the transcript.
+export function reconcileLlmNumbers(fields, parsed) {
+  const found = new Set(parsed.numbers.map((n) => n.value));
+  const infoFor = (v) => numberInfoOf(parsed.numbers.find((n) => n.value === v));
+  if (fields.quantity != null) fields.quantity = found.has(fields.quantity) ? fields.quantity : null;
+  if (fields.quantity != null) fields.numberInfo = infoFor(fields.quantity);
+  if (fields.amount != null) fields.amount = found.has(fields.amount) ? fields.amount : null;
+  if (fields.amount != null) fields.numberInfo = infoFor(fields.amount);
+  if (fields.tableNo != null) fields.tableNo = found.has(fields.tableNo) ? fields.tableNo : null;
+  if (fields.lines) fields.lines = fields.lines.filter((l) => l.qty === 1 || found.has(l.qty));
+  return fields;
+}
+
 export async function interpret(state, user, input = {}) {
   const id = typeof input.commandId === 'string' && /^[\w-]{6,64}$/.test(input.commandId) ? input.commandId : nextId(state, 'cmd');
-  if (state.commands.has(id)) return state.commands.get(id); // retry of the same utterance: same result
+  validateInput(input);
+  const existing = state.commands.get(id);
+  if (existing) {
+    // A retry of the same utterance returns the same result, but only to the same person.
+    if (existing.userId !== user.id) throw new ActionError(409, 'commandId already used');
+    return existing.status === 'reply' && existing.linkedTo ? state.commands.get(existing.linkedTo) : existing;
+  }
 
   const now = T.now();
   const typed = !!input.typed;
@@ -112,7 +165,7 @@ export async function interpret(state, user, input = {}) {
     if (llm) {
       cmd.parsedBy = 'llm';
       cmd.intent = llm.intent;
-      cmd.fields = llm.fields;
+      cmd.fields = reconcileLlmNumbers(llm.fields, parsed);
     }
   }
 
@@ -165,7 +218,8 @@ function handlePendingReply(state, user, pending, cmd, parsed) {
 
   if (parsed.intent === 'correction') {
     note('voice-correction');
-    applyCorrection(pending, parsed.fields);
+    absorbUtterance(pending, cmd);
+    applyCorrection(pending, parsed.fields, parsed.numbers[0], cmd.typed);
     evaluate(state, user, pending);
     return pending;
   }
@@ -175,7 +229,9 @@ function handlePendingReply(state, user, pending, cmd, parsed) {
     let filled = false;
     if (pending.intent === 'expense') {
       if (f.amount == null && numbers.length) {
-        f.amount = Math.max(...numbers);
+        const n = parsed.numbers.reduce((a, b) => (b.value > a.value ? b : a));
+        f.amount = n.value;
+        f.numberInfo = numberInfoOf(n);
         filled = true;
       }
       if (!f.method && parsed.fields.method) {
@@ -184,15 +240,19 @@ function handlePendingReply(state, user, pending, cmd, parsed) {
       }
     } else if (STOCK.has(pending.intent) && f.quantity == null && parsed.numbers.length) {
       f.quantity = parsed.numbers[0].value;
+      f.numberInfo = numberInfoOf(parsed.numbers[0]);
       if (parsed.fields.unit) f.unit = parsed.fields.unit;
       filled = true;
     } else if (pending.intent.startsWith('order_') && f.tableNo == null && numbers.length) {
       f.tableNo = numbers[0];
+      f.tableInfo = numberInfoOf(parsed.numbers[0]);
       filled = true;
     }
     if (filled) {
       note('voice-fill');
-      pending.resolved.number = true;
+      absorbUtterance(pending, cmd);
+      pending.resolved.number = cmd.typed;
+      pending.resolved.table = cmd.typed;
       evaluate(state, user, pending);
       return pending;
     }
@@ -200,7 +260,7 @@ function handlePendingReply(state, user, pending, cmd, parsed) {
   return null;
 }
 
-function applyCorrection(cmd, fields) {
+function applyCorrection(cmd, fields, number, typed) {
   const f = cmd.fields;
   if (fields.itemId && STOCK.has(cmd.intent)) f.itemId = fields.itemId;
   if (fields.number != null) {
@@ -208,9 +268,14 @@ function applyCorrection(cmd, fields) {
     else if (STOCK.has(cmd.intent)) {
       f.quantity = fields.number;
       if (fields.unit) f.unit = fields.unit;
-    } else if (cmd.intent.startsWith('order_') && f.lines?.length) f.lines[0].qty = fields.number;
+    } else if (cmd.intent.startsWith('order_') && f.lines?.length) {
+      f.lines[0].qty = fields.number;
+      f.lines[0].numberInfo = numberInfoOf(number);
+    }
+    f.numberInfo = numberInfoOf(number);
   }
-  cmd.resolved.number = true;
+  // A spoken correction is checked like any spoken number; only typed input is taken as exact.
+  cmd.resolved.number = !!typed;
 }
 
 // ---------------------------------------------------------------- evaluate
@@ -254,9 +319,9 @@ export function evaluate(state, user, cmd) {
 }
 
 // Confidence of a number field, and the values it might really be.
-function numberCheck(state, cmd, value) {
-  const info = cmd.fields.numberInfo ?? { value, alternates: [], confusable: false };
-  if (cmd.resolved.number) return { confidence: 1, options: [] };
+function numberCheck(state, cmd, value, { info = cmd.fields.numberInfo, extract = (p) => p.numbers[0]?.value, resolved = cmd.resolved.number } = {}) {
+  info = info ?? { value, alternates: [], confusable: false };
+  if (resolved) return { confidence: 1, options: [] };
   const options = new Set([value]);
   let confidence = cmd.asrConfidence;
   if (info.confusable) confidence *= 0.85;
@@ -264,7 +329,7 @@ function numberCheck(state, cmd, value) {
   let altDisagree = false;
   for (const alt of cmd.alternatives.slice(1)) {
     const p = parse(alt.transcript, ctx(state));
-    const n = p.numbers[0]?.value;
+    const n = extract(p);
     if (n != null && n !== value) {
       altDisagree = true;
       options.add(n);
@@ -272,7 +337,10 @@ function numberCheck(state, cmd, value) {
   }
   if (altDisagree) confidence *= 0.8;
   if (confidence < LIMITS.field) for (const a of info.alternates ?? []) options.add(a);
-  return { confidence: round(confidence), options: confidence < LIMITS.field ? [...options] : [] };
+  // Recogniser alternatives that disagree on the number always ask, whatever the confidence.
+  // A sound-alike word alone (teen/tees) at high confidence is confirmed by the read-back instead.
+  const ask = altDisagree || confidence < LIMITS.field;
+  return { confidence: round(confidence), options: ask ? [...options] : [] };
 }
 
 function toBase(item, qty, unit) {
@@ -302,7 +370,7 @@ function findDuplicate(state, cmd, match) {
 
 function finishReadback(cmd, readback) {
   const lang = replyLang(cmd);
-  if (cmd.signal.whisper) cmd.requiresTap = true;
+  if (cmd.signal.whisper || cmd.parsedBy === 'llm') cmd.requiresTap = true;
   if (cmd.asrConfidence < LIMITS.field && !cmd.typed) cmd.requiresTap = true;
   const warning = cmd.flags.duplicate
     ? say(lang, 'duplicate', { mins: cmd.flags.duplicate })
@@ -332,6 +400,7 @@ function evalStock(state, user, cmd) {
     return setStatus(cmd, 'needs_choice', heard ? say(lang, 'unknown_item', { heard }) : say(lang, 'missing_item'));
   }
   const itemL = labels.itemL(item);
+  if (f.quantity != null && !isFiniteIn(f.quantity, MAX_QTY)) f.quantity = null;
   if (f.quantity == null) {
     cmd.missing = ['quantity'];
     return setStatus(cmd, 'needs_field', say(lang, 'missing_quantity', { item: itemL }));
@@ -378,7 +447,11 @@ function evalStock(state, user, cmd) {
     { field: 'shift', label: `${labels.shiftL(cmd.shift).en} shift`, confidence: 1 },
   ];
   if (f.supplier) cmd.chips.push({ field: 'supplier', label: f.supplier, confidence: 0.9 });
-  if (f.cost) cmd.chips.push({ field: 'cost', label: inr(f.cost), confidence: 0.9 });
+  if (f.cost && !isFiniteIn(f.cost, MAX_AMOUNT)) f.cost = null;
+  if (f.cost) {
+    cmd.chips.push({ field: 'cost', label: inr(f.cost), confidence: 0.9 });
+    cmd.requiresTap = true; // money always needs a tap
+  }
   if (Math.min(...cmd.chips.map((c) => c.confidence)) < LIMITS.field) cmd.requiresTap = true;
 
   return finishReadback(cmd, say(lang, `readback_${cmd.intent}`, { q: num(f.baseQty), u, item: itemL, shift: labels.shiftL(cmd.shift), supplier: f.supplier }));
@@ -393,7 +466,8 @@ function evalExpense(state, user, cmd) {
   const f = cmd.fields;
   f.category = f.category ?? 'misc';
   const missing = [];
-  if (f.amount == null || !(f.amount > 0)) missing.push('amount');
+  if (f.amount != null && !isFiniteIn(f.amount, MAX_AMOUNT)) f.amount = null;
+  if (f.amount == null) missing.push('amount');
   if (!f.method) missing.push('method');
   cmd.missing = missing;
   if (missing.length === 2) return setStatus(cmd, 'needs_field', say(lang, 'missing_amount_method'));
@@ -443,18 +517,28 @@ function evalOrder(state, user, cmd) {
     cmd.missing = ['tableNo'];
     return setStatus(cmd, 'needs_field', say(lang, 'missing_table'));
   }
-  if (!f.lines?.length) {
+  if (!f.lines?.length || f.lines.some((l) => !Number.isInteger(l.qty) || l.qty < 1 || l.qty > 50)) {
     cmd.missing = ['lines'];
     return setStatus(cmd, 'needs_field', say(lang, 'missing_lines'));
+  }
+  const tableCheck = numberCheck(state, cmd, f.tableNo, { info: f.tableInfo, extract: (p) => p.fields?.tableNo, resolved: cmd.resolved.table });
+  const tables = tableCheck.options.filter((v) => Number.isInteger(v) && v >= 1 && v <= 12);
+  if (tables.length > 1) {
+    cmd.choices = { field: 'table', options: tables.map((v) => ({ value: v, label: `Table ${v}` })) };
+    return setStatus(cmd, 'needs_choice', say(lang, 'table_choice', { a: tables[0], b: tables[1] }));
   }
   if (cmd.intent === 'order_remove') {
     const table = state.openOrders[cmd.outletId]?.[f.tableNo];
     const ok = f.lines.every((l) => (table?.lines.find((x) => x.menuId === l.menuId)?.qty ?? 0) >= l.qty);
     if (!ok) return setStatus(cmd, 'rejected', say(lang, 'not_on_table', { table: f.tableNo }));
   }
+  const lineConfidence = (l) => {
+    const c = numberCheck(state, cmd, l.qty, { info: l.numberInfo, extract: (p) => p.fields?.lines?.find((x) => x.menuId === l.menuId)?.qty ?? 1 });
+    return Math.min(c.options.length > 1 ? Math.min(c.confidence, 0.7) : c.confidence, l.score ?? 1);
+  };
   cmd.chips = [
-    { field: 'tableNo', label: `Table ${f.tableNo}`, confidence: cmd.asrConfidence },
-    ...f.lines.map((l) => ({ field: 'line', label: `${cmd.intent === 'order_remove' ? '−' : '+'}${l.qty} ${menuById(l.menuId).name}`, confidence: Math.min(cmd.asrConfidence, l.score ?? 1) })),
+    { field: 'tableNo', label: `Table ${f.tableNo}`, confidence: tableCheck.confidence },
+    ...f.lines.map((l) => ({ field: 'line', label: `${cmd.intent === 'order_remove' ? '−' : '+'}${l.qty} ${menuById(l.menuId).name}`, confidence: lineConfidence(l) })),
   ];
   if (Math.min(...cmd.chips.map((c) => c.confidence)) < LIMITS.field) cmd.requiresTap = true;
   return finishReadback(cmd, say(lang, `readback_${cmd.intent}`, { table: f.tableNo, lines: linesText(f.lines) }));
@@ -538,6 +622,13 @@ export function confirmCommand(state, user, id, { via = 'tap' } = {}) {
     cmd.reply = say(lang, cmd.status === 'needs_choice' || cmd.status === 'needs_field' ? 'choose_first' : 'nothing_pending');
     return cmd;
   }
+  const warnings = (c) => JSON.stringify([!!c.flags?.duplicate, !!c.flags?.unusual, c.flags?.insufficient != null, !!c.needsApproval]);
+  const before = warnings(cmd);
+  evaluate(state, user, cmd);
+  if (cmd.status !== 'awaiting_confirmation' || warnings(cmd) !== before) {
+    cmd.history.push({ ts: T.now(), event: 'rechecked-before-save' });
+    return cmd; // stock, duplicates or limits changed since the read-back: confirm again
+  }
   if (cmd.requiresTap && via !== 'tap') {
     cmd.reply = say(lang, 'need_tap');
     return cmd;
@@ -584,12 +675,18 @@ export function confirmCommand(state, user, id, { via = 'tap' } = {}) {
   } else if (cmd.intent === 'order_add' || cmd.intent === 'order_remove') {
     const tables = state.openOrders[cmd.outletId];
     const table = (tables[f.tableNo] ??= { lines: [] });
+    cmd.applied = [];
     for (const l of f.lines) {
       const line = table.lines.find((x) => x.menuId === l.menuId);
       if (cmd.intent === 'order_add') {
         if (line) line.qty += l.qty;
         else table.lines.push({ menuId: l.menuId, qty: l.qty });
-      } else if (line) line.qty = Math.max(0, line.qty - l.qty);
+        cmd.applied.push({ menuId: l.menuId, delta: l.qty });
+      } else if (line) {
+        const removed = Math.min(line.qty, l.qty);
+        line.qty -= removed;
+        cmd.applied.push({ menuId: l.menuId, delta: -removed });
+      }
     }
     table.lines = table.lines.filter((x) => x.qty > 0);
     table.updatedAt = now;
@@ -626,7 +723,7 @@ export function chooseOption(state, user, id, { field, value } = {}) {
   let learned = null;
   if (field === 'number') {
     const v = Number(value);
-    if (!(v > 0)) throw new ActionError(400, 'invalid number');
+    if (!isFiniteIn(v, cmd.intent === 'expense' ? MAX_AMOUNT : MAX_QTY)) throw new ActionError(400, 'invalid number');
     if (cmd.intent === 'expense') cmd.fields.amount = v;
     else cmd.fields.quantity = v;
     cmd.resolved.number = true;
@@ -644,6 +741,11 @@ export function chooseOption(state, user, id, { field, value } = {}) {
   } else if (field === 'intent') {
     if (!STOCK.has(value)) throw new ActionError(400, 'invalid intent');
     cmd.intent = value;
+  } else if (field === 'table') {
+    const v = Number(value);
+    if (!Number.isInteger(v) || v < 1 || v > 12) throw new ActionError(400, 'invalid table');
+    cmd.fields.tableNo = v;
+    cmd.resolved.table = true;
   } else if (field === 'unusual') {
     cmd.resolved.unusualOk = true;
   } else {
@@ -661,7 +763,7 @@ export function editField(state, user, id, { field, value } = {}) {
   const f = cmd.fields;
   if (field === 'quantity' || field === 'amount') {
     const v = Number(value);
-    if (!(v > 0) || v > 1e7) throw new ActionError(400, 'invalid number');
+    if (!isFiniteIn(v, field === 'amount' ? MAX_AMOUNT : MAX_QTY)) throw new ActionError(400, 'invalid number');
     if (field === 'amount') f.amount = v;
     else f.quantity = v;
     cmd.resolved.number = true;
@@ -672,8 +774,9 @@ export function editField(state, user, id, { field, value } = {}) {
     return chooseOption(state, user, id, { field, value });
   } else if (field === 'tableNo') {
     const v = Number(value);
-    if (!Number.isInteger(v)) throw new ActionError(400, 'invalid table');
+    if (!Number.isInteger(v) || v < 1 || v > 12) throw new ActionError(400, 'invalid table');
     f.tableNo = v;
+    cmd.resolved.table = true;
   } else {
     throw new ActionError(400, 'invalid field');
   }
@@ -709,19 +812,21 @@ export function undoCommand(state, user, id) {
       if (apv) apv.status = 'withdrawn';
     }
   } else if (cmd.intent.startsWith('order_')) {
-    const table = state.openOrders[cmd.outletId][f.tableNo];
-    if (table) {
-      for (const l of f.lines) {
-        const line = table.lines.find((x) => x.menuId === l.menuId);
-        if (cmd.intent === 'order_add' && line) line.qty = Math.max(0, line.qty - l.qty);
-        if (cmd.intent === 'order_remove') {
-          if (line) line.qty += l.qty;
-          else table.lines.push({ menuId: l.menuId, qty: l.qty });
-        }
-      }
-      table.lines = table.lines.filter((x) => x.qty > 0);
-      table.updatedAt = now;
+    const table = (state.openOrders[cmd.outletId][f.tableNo] ??= { lines: [] });
+    const applied = cmd.applied ?? [];
+    const qtyOf = (menuId) => table.lines.find((x) => x.menuId === menuId)?.qty ?? 0;
+    // Refuse rather than half-undo: the table changed since, so this exact change can't be reversed.
+    if (applied.some((a) => qtyOf(a.menuId) - a.delta < 0)) {
+      cmd.reply = say(lang, 'not_allowed_now');
+      return cmd;
     }
+    for (const a of applied) {
+      const line = table.lines.find((x) => x.menuId === a.menuId);
+      if (line) line.qty -= a.delta;
+      else table.lines.push({ menuId: a.menuId, qty: -a.delta });
+    }
+    table.lines = table.lines.filter((x) => x.qty > 0);
+    table.updatedAt = now;
   }
   cmd.status = 'reversed';
   cmd.history.push({ ts: now, event: 'undone', by: user.id });

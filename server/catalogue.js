@@ -73,14 +73,14 @@ export const ITEMS = [
 
 // otherCost: masala, cream, ghee and cooking gas per plate (₹), not tracked as stock items.
 export const MENU = [
-  { id: 'pbm', name: 'Paneer Butter Masala', deva: 'पनीर बटर मसाला', price: 280, otherCost: 30, aliases: ['paneer butter masala', 'butter paneer', 'paneer masala', 'pbm'], recipe: { paneer: 0.15, butter: 0.02, tomato: 0.12, onion: 0.05, oil: 0.015, milk: 0.03, coriander: 0.05 } },
+  { id: 'pbm', name: 'Paneer Butter Masala', deva: 'पनीर बटर मसाला', price: 280, otherCost: 30, aliases: ['paneer butter masala', 'paneer batar masala', 'butter paneer', 'paneer masala', 'pbm'], recipe: { paneer: 0.15, butter: 0.02, tomato: 0.12, onion: 0.05, oil: 0.015, milk: 0.03, coriander: 0.05 } },
   { id: 'dal_makhani', name: 'Dal Makhani', deva: 'दाल मखनी', price: 220, otherCost: 28, aliases: ['dal makhani', 'daal makhani', 'makhani dal', 'dal'], recipe: { butter: 0.02, milk: 0.03, tomato: 0.06, onion: 0.03, oil: 0.01 } },
-  { id: 'butter_naan', name: 'Butter Naan', deva: 'बटर नान', price: 50, otherCost: 6, aliases: ['butter naan', 'butter nan', 'naan', 'nan'], recipe: { atta: 0.09, butter: 0.01 } },
+  { id: 'butter_naan', name: 'Butter Naan', deva: 'बटर नान', price: 50, otherCost: 6, aliases: ['butter naan', 'butter nan', 'batar naan', 'batar nan', 'naan', 'nan'], recipe: { atta: 0.09, butter: 0.01 } },
   { id: 'roti', name: 'Tandoori Roti', deva: 'तंदूरी रोटी', price: 30, otherCost: 3, aliases: ['tandoori roti', 'roti', 'rotis', 'chapati'], recipe: { atta: 0.07 } },
   { id: 'biryani', name: 'Veg Biryani', deva: 'वेज बिरयानी', price: 240, otherCost: 38, aliases: ['veg biryani', 'biryani', 'biriyani', 'biriani'], recipe: { rice: 0.15, onion: 0.06, oil: 0.02, tomato: 0.04, coriander: 0.05, green_chilli: 0.005 } },
   { id: 'jeera_rice', name: 'Jeera Rice', deva: 'जीरा राइस', price: 160, otherCost: 12, aliases: ['jeera rice', 'jira rice', 'zeera rice'], recipe: { rice: 0.13, oil: 0.01 } },
   { id: 'chaas', name: 'Masala Chaas', deva: 'मसाला छाछ', price: 60, otherCost: 6, aliases: ['masala chaas', 'chaas', 'chhach', 'buttermilk'], recipe: { milk: 0.2, coriander: 0.02 } },
-  { id: 'cold_drink', name: 'Cold Drink', deva: 'कोल्ड ड्रिंक', price: 40, otherCost: 0, aliases: ['cold drink', 'cold drinks', 'soft drink', 'soda'], recipe: { cold_drink: 1 } },
+  { id: 'cold_drink', name: 'Cold Drink', deva: 'कोल्ड ड्रिंक', price: 40, otherCost: 0, aliases: ['cold drink', 'cold drinks', 'kold drink', 'soft drink', 'soda'], recipe: { cold_drink: 1 } },
   { id: 'water', name: 'Mineral Water', deva: 'पानी की बोतल', price: 30, otherCost: 0, aliases: ['water bottle', 'mineral water', 'paani', 'pani', 'water'], recipe: { water: 1 } },
   { id: 'gulab_jamun', name: 'Gulab Jamun', deva: 'गुलाब जामुन', price: 80, otherCost: 14, aliases: ['gulab jamun', 'gulabjamun', 'jamun'], recipe: { milk: 0.05, oil: 0.02 } },
   { id: 'thali', name: 'Veg Thali', deva: 'वेज थाली', price: 260, otherCost: 45, aliases: ['veg thali', 'thali'], recipe: { rice: 0.1, atta: 0.07, paneer: 0.06, tomato: 0.06, onion: 0.05, oil: 0.02, butter: 0.01 } },

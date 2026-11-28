@@ -19,6 +19,8 @@ const HI_WORDS = new Set(
     .map(itemKey),
 );
 
+const SERVING = new Set(['plate', 'plates', 'pleet', 'glass', 'glasses', 'bowl', 'katori', 'piece', 'pieces', 'serving', 'full', 'half'].map(itemKey));
+
 export function normalizeTranscript(text) {
   let s = transliterate(String(text ?? ''));
   s = s.replace(/₹\s*/g, ' rs ');
@@ -138,12 +140,21 @@ export function parse(text, ctx) {
     const lines = [];
     for (const m of ctx.menu.find(tokens, { skip: orderSkip })) {
       let qty = 1;
-      const before = numbers.find((n) => n.end === m.start && (!tn || n.start !== tn.start));
-      if (before) qty = before.value;
-      lines.push({ menuId: m.id, qty, score: m.score });
+      let numberInfo = null;
+      // The quantity is the closest number before the dish, allowing a serving word in between
+      // ("2 plates dal makhani", "do glass chaas").
+      const before = numbers
+        .filter((n) => n.end <= m.start && m.start - n.end <= 2 && (!tn || n.start !== tn.start))
+        .filter((n) => tokens.slice(n.end, m.start).every((w) => SERVING.has(itemKey(w)) || L.UNITS.has(itemKey(w))))
+        .pop();
+      if (before) {
+        qty = before.value;
+        numberInfo = { value: before.value, alternates: before.alternates, confusable: before.confusable };
+      }
+      lines.push({ menuId: m.id, qty, score: m.score, numberInfo });
     }
     result.intent = has(L.ORDER_REMOVE) ? 'order_remove' : 'order_add';
-    result.fields = { tableNo, lines };
+    result.fields = { tableNo, lines, tableInfo: tn ? { value: tn.value, alternates: tn.alternates, confusable: tn.confusable } : null };
     if (tableNo === null) result.missing.push('tableNo');
     if (!lines.length) result.missing.push('lines');
     return result;

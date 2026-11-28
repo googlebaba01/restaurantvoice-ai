@@ -98,6 +98,7 @@ const T = {
     hi: `${p.a} ${p.u.hi} ya ${p.b} ${p.u.hi} ${p.item.hi}?`,
     deva: `${p.a} ${p.u.deva} या ${p.b} ${p.u.deva} ${p.item.deva}?`,
   }),
+  table_choice: (p) => ({ en: `Table ${p.a} or table ${p.b}?`, hi: `Table ${p.a} ya table ${p.b}?`, deva: `टेबल ${p.a} या टेबल ${p.b}?` }),
   amount_choice: (p) => ({ en: `${inr(p.a)} or ${inr(p.b)}?`, hi: `${inr(p.a)} ya ${inr(p.b)}?`, deva: `${inrDeva(p.a)} या ${inrDeva(p.b)}?` }),
   unusual: (p) => ({
     en: `${p.q} ${p.u.en} is far more than usual. Is that right?`,

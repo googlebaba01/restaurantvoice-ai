@@ -27,6 +27,7 @@ export class VoiceInput {
     }
     if (this.active) return;
     this.active = true;
+    this.generation = (this.generation ?? 0) + 1;
     this.finals = [];
     this.levels = [];
     this.silenceTimer = null;
@@ -97,8 +98,12 @@ export class VoiceInput {
       return;
     }
     const top = this.finals.map((a) => a[0].transcript).join(' ').trim();
-    const confs = this.finals.map((a) => a[0].confidence).filter((c) => c > 0);
-    const confidence = confs.length ? confs.reduce((x, y) => x + y, 0) / confs.length : 0.85;
+    // Some browsers report 0 when they have no confidence score. Treat that as uncertain (0.7):
+    // the entry is still read back, but it needs a tap and numbers are never auto-filled.
+    const confs = this.finals.map((a) => a[0].confidence);
+    const known = confs.filter((c) => c > 0);
+    const avg = known.length ? known.reduce((x, y) => x + y, 0) / known.length : 0.7;
+    const confidence = known.length === confs.length ? avg : Math.min(avg, 0.7);
     // n-best for the whole utterance: swap in each alternative of the longest segment.
     const longest = this.finals.reduce((best, a, i) => (a[0].transcript.length > this.finals[best][0].transcript.length ? i : best), 0);
     const alternatives = this.finals[longest].map((alt) =>
@@ -109,8 +114,14 @@ export class VoiceInput {
 
   async startMeter() {
     if (!navigator.mediaDevices?.getUserMedia) return;
+    const generation = this.generation;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      if (!this.active || generation !== this.generation) {
+        stream.getTracks().forEach((t) => t.stop()); // permission arrived after release
+        return;
+      }
+      this.stream = stream;
       const ctx = new AudioContext();
       const src = ctx.createMediaStreamSource(this.stream);
       const analyser = ctx.createAnalyser();
@@ -137,6 +148,7 @@ export class VoiceInput {
   stopMeter() {
     cancelAnimationFrame(this.raf);
     this.stream?.getTracks().forEach((t) => t.stop());
+    this.stream = null;
     this.audio?.ctx.close().catch(() => {});
     this.audio = null;
     this.onLevel?.(0);
