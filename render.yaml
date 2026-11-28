@@ -1,0 +1,14 @@
+# Render Blueprint: deploys the app from this repo's Dockerfile on Render's free plan (https included,
+# which the browser needs for the microphone). No keys are required.
+# To enable the optional AI fallback later, add ANTHROPIC_API_KEY in the service's Environment settings.
+services:
+  - type: web
+    name: restaurantvoice-ai
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DEMO_CLOCK
+        value: "on"
