@@ -88,7 +88,7 @@ language, confidence, the parsed action, and its history.
 
 ```bash
 npm install
-npm test          # 22 tests: numbers, transliteration, parser, end-to-end command flows
+npm test          # 45 tests: numbers, transliteration, parser, end-to-end flows, review regressions
 npm run dev       # http://localhost:3000, restarts on change
 ```
 

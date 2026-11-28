@@ -26,7 +26,7 @@ saved. Built for the Build for Bharat hackathon. User-facing overview: `README.m
 
 ```bash
 npm install          # deps (express, @anthropic-ai/sdk)
-npm test             # node:test, 22 tests
+npm test             # node:test, 45 tests
 npm run dev          # http://localhost:3000 with --watch
 docker compose up --build   # what judges run
 ```
